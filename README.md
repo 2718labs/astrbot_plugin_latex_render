@@ -1,15 +1,19 @@
-<div align="center">
-  <img src="logo.png" width="88" alt="LaTeX Render Logo" />
-  <h1>LaTeX Render</h1>
-  <p><strong>Markdown / LaTeX 本地图片渲染，支持自动分页与 A4 版式</strong></p>
-  <p>面向 AstrBot 的本地 Markdown / LaTeX 图片渲染插件。内容在本机 Chromium 中完成排版，LLM 可以主动调用工具出图，管理员也可以在渲染工作台中实时预览、调参和管理自定义模板。</p>
-  <p>
+<p align="center"><img src="logo.png" width="88" alt="LaTeX Render Logo" /></p>
+
+<h1 align="center">LaTeX Render</h1>
+
+<p align="center"><strong>Markdown / LaTeX 本地图片渲染，支持自动分页与 A4 版式</strong></p>
+
+<p align="center">面向 AstrBot 的本地 Markdown / LaTeX 图片渲染插件。内容在本机 Chromium 中完成排版，LLM 可以主动调用工具出图，管理员也可以在渲染工作台中实时预览、调参和管理自定义模板。</p>
+
+<p align="center">
     <a href="https://github.com/AstrBotDevs/AstrBot"><img src="https://img.shields.io/badge/AstrBot-Plugin-5B67F1?style=flat-square" alt="AstrBot Plugin" /></a>
     <img src="https://img.shields.io/github/v/release/6TBWhite/astrbot_plugin_latex_render?style=flat-square" alt="Release" />
     <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2F855A?style=flat-square" alt="MIT License" /></a>
   </p>
-  <p>
+
+<p align="center">
     <a href="#产品定位">产品定位</a> ·
     <a href="#核心能力">核心能力</a> ·
     <a href="#webui-渲染工作台">WebUI 工作台</a> ·
@@ -20,7 +24,6 @@
     <a href="#问题排查">问题排查</a> ·
     <a href="CHANGELOG.md">版本变化</a>
   </p>
-</div>
 
 ## 产品定位
 
