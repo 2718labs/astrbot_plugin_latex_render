@@ -182,6 +182,7 @@ WEB_CONFIG_SPECS = {
         "min": 320,
         "max": 1600,
         "step": 1,
+        "unit": "CSS px",
         "hint": "控制普通模板的 CSS 排版宽度；越宽，每行容纳的内容越多。",
     },
     "render_scale": {
@@ -191,7 +192,18 @@ WEB_CONFIG_SPECS = {
         "min": 1,
         "max": 4,
         "step": 1,
+        "unit": "倍",
         "hint": "提高输出分辨率；倍数越高越清晰，也会增加渲染耗时和图片体积。",
+    },
+    "max_pages": {
+        "label": "单次最多页数",
+        "type": "number",
+        "default": 8,
+        "min": 1,
+        "max": 30,
+        "step": 1,
+        "unit": "页",
+        "hint": "分页结果超过此页数时拒绝输出，防止一次消息生成过多图片。",
     },
     "enable_markdown": {
         "label": "Markdown 渲染",
@@ -224,6 +236,7 @@ WEB_CONFIG_SPECS = {
         "min": 100,
         "max": 500_000,
         "step": 100,
+        "unit": "字符",
         "hint": "超过此长度会拒绝渲染，避免单个任务占用过多内存和浏览器资源。",
     },
     "render_timeout_seconds": {
@@ -236,15 +249,6 @@ WEB_CONFIG_SPECS = {
         "unit": "秒",
         "hint": "限制任务从排队到 Chromium 排版完成的最长等待时间；超时会中止并返回明确提示。",
     },
-    "max_pages": {
-        "label": "单次最多页数",
-        "type": "number",
-        "default": 8,
-        "min": 1,
-        "max": 30,
-        "step": 1,
-        "hint": "分页结果超过此页数时拒绝输出，防止一次消息生成过多图片。",
-    },
     "max_concurrent_renders": {
         "label": "最大并发渲染",
         "type": "number",
@@ -252,6 +256,7 @@ WEB_CONFIG_SPECS = {
         "min": 1,
         "max": 16,
         "step": 1,
+        "unit": "个任务",
         "hint": "允许同时进入 Chromium 的任务数；公开机器人通常建议设置为 1–3。",
     },
     "trusted_html_mode": {

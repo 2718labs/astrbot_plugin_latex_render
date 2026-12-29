@@ -6,6 +6,8 @@ from pathlib import Path
 
 import pytest
 
+from astrbot_plugin_latex_render_under_test.config import RenderConfig
+
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
 PAGE_PATH = PLUGIN_ROOT / "pages" / "studio" / "index.html"
@@ -48,108 +50,6 @@ $$
 \\int_0^1 x^2 dx = \\frac{1}{3}
 $$
 """
-    config_fields = [
-        {
-            "key": "default_template",
-            "label": "默认模板",
-            "type": "select",
-            "default": "",
-            "value": "classic",
-            "options": ["", "classic", "paper", "custom"],
-            "option_labels": ["自动选择", "classic", "paper", "custom"],
-            "hint": "未显式指定模板时使用。",
-        },
-        {
-            "key": "default_layout",
-            "label": "默认布局",
-            "type": "select",
-            "default": "auto",
-            "value": "auto",
-            "options": ["auto", "single"],
-            "option_labels": [
-                "auto · 超长时分页",
-                "single · 单张长图",
-            ],
-            "hint": "固定纸张尺寸由 Paper 模板决定。",
-        },
-        {
-            "key": "max_page_height",
-            "label": "自动分页高度",
-            "type": "number",
-            "default": 3200,
-            "value": 3200,
-            "min": 1200,
-            "max": 6000,
-            "step": 100,
-            "unit": "CSS px",
-            "hint": "普通聊天建议 2400–4000，默认 3200。",
-        },
-        {
-            "key": "render_width",
-            "label": "渲染宽度",
-            "type": "number",
-            "default": 600,
-            "value": 600,
-            "min": 320,
-            "max": 1600,
-            "step": 1,
-            "hint": "控制普通模板的 CSS 排版宽度。",
-        },
-        {
-            "key": "render_timeout_seconds",
-            "label": "渲染超时",
-            "type": "number",
-            "default": 30,
-            "value": 30,
-            "min": 5,
-            "max": 180,
-            "step": 1,
-            "unit": "秒",
-            "hint": "限制任务从排队到 Chromium 排版完成的最长等待时间。",
-        },
-        {
-            "key": "enable_markdown",
-            "label": "Markdown 渲染",
-            "type": "boolean",
-            "default": True,
-            "value": True,
-            "hint": "启用 Markdown 排版。",
-        },
-        {
-            "key": "enable_code_highlight",
-            "label": "代码高亮与语言标识",
-            "type": "boolean",
-            "default": True,
-            "value": True,
-            "hint": "高亮显式标注语言的代码块并显示语言名称。",
-        },
-        {
-            "key": "show_page_numbers",
-            "label": "多页显示页码",
-            "type": "boolean",
-            "default": True,
-            "value": True,
-            "hint": "在分页结果中显示页码。",
-        },
-        {
-            "key": "trusted_html_mode",
-            "label": "可信 HTML/CSS 模式",
-            "type": "boolean",
-            "default": False,
-            "value": False,
-            "danger": True,
-            "hint": "仅适合可信内容和私人部署。",
-        },
-        {
-            "key": "allow_remote_assets",
-            "label": "允许远程资源",
-            "type": "boolean",
-            "default": False,
-            "value": False,
-            "danger": True,
-            "hint": "可能产生隐私和内网访问风险。",
-        },
-    ]
     style_controls = [
         {
             "key": key,
@@ -210,6 +110,9 @@ $$
             "fixed_page": None,
         },
     ]
+    config_fields = RenderConfig({"default_template": "classic"}).web_payload(
+        [item["name"] for item in templates]
+    )
     bootstrap = {
         "ok": True,
         "plugin": {
@@ -298,6 +201,69 @@ $$
         }};
       }})();
     """
+
+
+async def _exercise_settings_layout() -> None:
+    from playwright.async_api import async_playwright
+
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch()
+        try:
+            page = await browser.new_page()
+            await page.add_init_script(_bridge_script())
+            await page.goto(PAGE_PATH.as_uri())
+            fields = page.locator('[data-config-section="parameters"] .config-field')
+            await fields.first.wait_for()
+            assert await fields.count() == 9
+            layout = page.locator("#config-default_layout")
+            for width, columns in [(1500, 3), (1360, 3), (1152, 2), (390, 1), (320, 1)]:
+                await page.set_viewport_size({"width": width, "height": 800})
+                boxes = await fields.evaluate_all(
+                    """fields => fields.map(field => {
+                      const box = field.getBoundingClientRect();
+                      const label = field.querySelector("label").getBoundingClientRect();
+                      const control = field.querySelector("select, .config-value-row")
+                        .getBoundingClientRect();
+                      return [box.left, label.right <= control.left && control.right <= box.right + 1];
+                    })"""
+                )
+                assert len({left for left, _ in boxes}) == columns, width
+                assert all(fits for _, fits in boxes), width
+                assert await page.evaluate(
+                    "document.documentElement.scrollWidth <= innerWidth"
+                )
+                picker = await layout.bounding_box()
+                assert picker and 145 <= picker["width"] <= 180, width
+                if width == 1500:
+                    save = await page.get_by_role(
+                        "button", name="保存设置"
+                    ).bounding_box()
+                    assert save and save["y"] + save["height"] <= 800
+
+            assert await fields.locator(".config-unit").all_text_contents() == [
+                "CSS px",
+                "CSS px",
+                "倍",
+                "页",
+                "字符",
+                "秒",
+                "个任务",
+            ]
+            await layout.select_option("single")
+            await page.locator("#config-max_input_chars").fill("500000")
+            await page.get_by_role("button", name="保存设置").click()
+            values = await page.evaluate(
+                "window.__bridgeCalls.find(call => call.route === 'page/config').body.values"
+            )
+            assert values["default_layout"] == "single"
+            assert values["max_input_chars"] == 500000
+            assert values["max_pages"] == 8
+        finally:
+            await browser.close()
+
+
+def test_settings_fit_and_save_across_panel_widths() -> None:
+    asyncio.run(_exercise_settings_layout())
 
 
 async def _exercise_webui() -> None:

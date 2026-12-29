@@ -152,7 +152,7 @@
       gap: 14px; margin-bottom: 18px;
     }
     .panel-head p { margin-top: 4px; }
-    .panel-head .button-row { flex-shrink: 0; }
+    .panel-head .button-row, #refresh-status { flex-shrink: 0; }
     .config-grid { display: grid; grid-template-columns: minmax(0,1.35fr) minmax(300px,.65fr); align-items: start; gap: 18px; }
     .config-panel, .runtime-panel { padding: clamp(20px,2vw,30px); }
     .runtime-panel { position: relative; }
@@ -166,8 +166,8 @@
     .config-section {
       --section-accent: var(--accent);
       --section-soft: var(--accent-soft);
-      padding: 21px 0 24px;
-      background: linear-gradient(110deg,var(--section-soft),transparent 75%) 0 21px / 86px 30px no-repeat;
+      padding: 16px 0;
+      background: linear-gradient(110deg,var(--section-soft),transparent 75%) 0 16px / 86px 30px no-repeat;
     }
     .config-section + .config-section {
       border-top: 1px solid var(--line);
@@ -183,7 +183,7 @@
     }
     .config-section-head {
       display: grid; grid-template-columns: 36px minmax(0,1fr);
-      align-items: center; gap: 12px; margin-bottom: 16px;
+      align-items: center; gap: 12px; margin-bottom: 12px;
     }
     .config-section-index {
       color: var(--section-accent); text-align: center;
@@ -192,9 +192,16 @@
     .config-section-copy { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 14px; }
     .config-section-head p { color: var(--muted); font-size: 12px; }
     .config-section-grid {
-      display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 16px 30px;
+      display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 13px 42px;
     }
-    .config-section-danger { padding-bottom: 12px; }
+    [data-config-section="parameters"] .config-section-grid {
+      grid-template-columns: repeat(auto-fit,minmax(min(100%,256px),1fr));
+    }
+    [data-config-section="parameters"] .config-field {
+      grid-template-columns: minmax(7em,1fr) minmax(0,164px);
+      align-items: center; column-gap: 8px;
+    }
+    .config-section-danger { padding-bottom: 4px; }
     .config-section-danger h3, .config-section-danger p { color: var(--danger); }
     .field { display: grid; gap: 6px; min-width: 0; }
     .field > label, .field-label, .config-label-row label { font-size: 14px; font-weight: 500; }
@@ -219,16 +226,17 @@
     .config-field:hover .config-help {
       opacity: 1; visibility: visible; transform: translateY(0);
     }
-    .config-value-row { display: flex; align-items: center; }
+    .config-value-row { display: flex; align-items: center; min-width: 0; }
+    .config-field select, .config-value-row input { min-width: 0; }
     .config-value-row:has(.config-unit) {
       border: 1px solid var(--line-strong); border-radius: 7px; background: var(--panel-solid);
     }
     .config-value-row:is(:hover,:focus-within) { border-color: var(--accent); }
-    .config-value-row:has(.config-unit) input { border: none; min-height: 36px; min-width: 0; }
+    .config-value-row:has(.config-unit) input { border: none; min-height: 36px; }
     .config-unit { padding: 0 11px; color: var(--muted); white-space: nowrap; font-size: 12px; }
     .config-actions {
       display: flex; align-items: center; justify-content: space-between; gap: 16px;
-      margin-top: 12px; padding-top: 18px; border-top: 1px solid var(--line);
+      margin-top: 12px; padding-top: 17px; border-top: 1px solid var(--line);
     }
     .config-actions-copy { display: grid; gap: 2px; }
     .config-actions-copy strong { font-size: 13px; }
@@ -252,7 +260,7 @@
     }
     .status-card {
       --status-accent: var(--accent);
-      padding: 18px 0; min-width: 0; border-bottom: 1px solid var(--line);
+      padding: 20px 0; min-width: 0; border-bottom: 1px solid var(--line);
     }
     .status-card[data-tone="success"] { --status-accent: var(--success); }
     .status-card[data-tone="warning"] { --status-accent: var(--warning); }
@@ -267,10 +275,10 @@
     .status-card[data-tone="warning"] strong { color: var(--warning); }
     .status-card small { color: var(--muted); font-size: 12px; }
     .status-detail {
-      margin-top: 20px; padding: 10px 14px; border-radius: 7px;
+      margin-top: 20px; padding: 13px 14px; border-radius: 7px;
       background: var(--inset); font-size: 13px;
     }
-    .status-detail div { display: flex; justify-content: space-between; gap: 14px; padding: 5px 0; }
+    .status-detail div { display: flex; justify-content: space-between; gap: 14px; padding: 6px 0; }
     .status-detail span { flex-shrink: 0; color: var(--muted); }
     .status-detail strong { font-weight: 500; overflow-wrap: anywhere; text-align: right; }
     .status-detail .error { color: var(--danger); }
@@ -510,6 +518,9 @@
       color: var(--warning); background: var(--warning-soft); font-size: 12px;
     }
     .empty { padding: 30px 14px; color: var(--muted); text-align: center; }
+    @media (max-width: 1450px) {
+      .config-section-grid { column-gap: 24px; }
+    }
     @media (max-width: 1180px) {
       .studio-grid { grid-template-columns: 1fr; }
       .roster {
@@ -616,6 +627,9 @@
       #style-controls { grid-template-columns: 1fr; }
       .preview-tool { padding: 0 3px; }
       .preview-zoom { min-width: 38px; }
+    }
+    @media (max-width: 319px) {
+      [data-config-section="parameters"] .config-field { grid-template-columns: minmax(0,1fr); }
     }
   </style>
 </head>
@@ -1117,14 +1131,12 @@
           key: "parameters",
           index: "01",
           title: "基础参数",
-          description: "模板、布局、尺寸与渲染资源上限。",
           fields: fields.filter(field => field.type !== "boolean"),
         },
         {
           key: "features",
           index: "02",
           title: "功能开关",
-          description: "控制 Markdown、公式、代码高亮和页码等常用能力。",
           fields: fields.filter(field => field.type === "boolean" && !field.danger),
         },
         {
@@ -1144,7 +1156,7 @@
             <span class="config-section-index" aria-hidden="true">${esc(section.index)}</span>
             <div class="config-section-copy">
               <h3>${esc(section.title)}</h3>
-              <p>${esc(section.description)}</p>
+              ${section.description ? `<p>${esc(section.description)}</p>` : ""}
             </div>
           </div>
           <div class="config-section-grid">
