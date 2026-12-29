@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import gzip
 import json
 import os
 import random
@@ -142,6 +143,30 @@ pre > .astr-code-language {{
 """
 
 
+_LOCAL_MATH_LOADER = """
+<script data-astrbot-mathjax-loader>
+(async () => {
+  try {
+    const binary = atob('__GZIP_SOURCE__');
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+    const script = document.createElement('script');
+    script.id = 'astrbot-mathjax-script';
+    script.textContent = await new Response(stream).text();
+    script.onerror = () => window.__ASTR_SET_MATH_STATUS__('failed', 'MathJax script load failed');
+    if (document.readyState === 'loading') {
+      await new Promise(resolve => document.addEventListener('DOMContentLoaded', resolve, {once: true}));
+    }
+    document.head.appendChild(script);
+  } catch (error) {
+    window.__ASTR_SET_MATH_STATUS__('failed', error.message);
+  }
+})();
+</script>
+"""
+
+
 class HtmlAssets:
     def __init__(
         self, config: RenderConfig, templates: TemplateService, plugin_dir: str
@@ -154,6 +179,7 @@ class HtmlAssets:
         self.background_size: tuple[int, int] | None = None
         self.background_index = 0
         self.mathjax_source: str | None = None
+        self._math_cache: tuple[str, str] | None = None
 
     def _background_strategy(self) -> str:
         strategy = (
@@ -166,9 +192,9 @@ class HtmlAssets:
     def _select_background(self) -> str:
         configured = str(self.config.get("background_image", "") or "").strip()
         strategy = self._background_strategy()
-        available = self.templates.background_images()
         if strategy == "fixed":
             return configured
+        available = self.templates.background_images()
         if not available:
             return ""
         if strategy == "random":
@@ -227,14 +253,27 @@ class HtmlAssets:
             except OSError as exc:
                 logger.warning(f"[HTML 渲染] 读取本地 MathJax 失败: {exc}")
                 self.mathjax_source = ""
-        if self.mathjax_source:
-            encoded = base64.b64encode(self.mathjax_source.encode("utf-8")).decode(
-                "ascii"
+        source = self.mathjax_source
+        if self._math_cache is None or self._math_cache[0] is not source:
+            self._math_cache = (source, self._build_math_assets(source))
+        assets = self._math_cache[1]
+        return (
+            html_content.replace("</head>", assets + "</head>", 1)
+            if "</head>" in html_content
+            else assets + html_content
+        )
+
+    @staticmethod
+    def _build_math_assets(source: str) -> str:
+        """Compress only the bundled library, never cache a rendered document."""
+        if source:
+            data = gzip.compress(source.encode("utf-8"), compresslevel=3, mtime=0)
+            loader = _LOCAL_MATH_LOADER.replace(
+                "__GZIP_SOURCE__", base64.b64encode(data).decode("ascii")
             )
-            loader = f"""<script data-astrbot-mathjax-loader>(function(){{var code=atob({encoded!r});var s=document.createElement('script');s.id='astrbot-mathjax-script';s.type='text/javascript';s.textContent=code;s.onerror=function(){{window.__ASTR_SET_MATH_STATUS__('failed','MathJax script load failed');}};if(document.readyState==='loading'){{document.addEventListener('DOMContentLoaded',function(){{document.head.appendChild(s);}});}}else{{document.head.appendChild(s);}}}})();</script>"""
         else:
             loader = '<script id="astrbot-mathjax-script" data-astrbot-mathjax-loader defer src="https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-svg.js" onerror="window.__ASTR_SET_MATH_STATUS__(\'failed\',\'MathJax script load failed\');"></script>'
-        assets = (
+        return (
             """
 <style>
 .astr-math-inline,.astr-math-block{max-width:100%;}.astr-math-block{display:block;margin:.9em 0;overflow-x:auto;overflow-y:hidden;text-align:center;}
@@ -248,11 +287,6 @@ window.MathJax={tex:{inlineMath:[['$','$'],['\\\\(','\\\\)']],displayMath:[['$$'
 </script>
 """
             + loader
-        )
-        return (
-            html_content.replace("</head>", assets + "</head>", 1)
-            if "</head>" in html_content
-            else assets + html_content
         )
 
     def load_code_highlight(self, theme_name: str) -> tuple[str, str] | None:

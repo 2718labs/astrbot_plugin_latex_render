@@ -174,7 +174,6 @@ class RenderActions:
                 f"❌ 未找到模板: {argument}\n\n请使用 /查看 查看可用模板列表"
             )
             return
-        self.templates.set_user_default(user_id, template)
         self.preferences.update(self.preference_key(event), template=template)
         logger.info(f"[HTML渲染] 用户 {user_id} 切换默认模板: {current} -> {template}")
         yield event.plain_result(f"✅ 已切换默认模板为: {template}")
@@ -284,7 +283,6 @@ class RenderActions:
 
     async def cmd_render_reset(self, event):
         removed = self.preferences.reset(self.preference_key(event))
-        self.templates.user_defaults.pop(self.user_id(event), None)
         if removed:
             yield event.plain_result("✅ 已清除当前会话的渲染偏好")
         else:

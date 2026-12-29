@@ -483,3 +483,61 @@ async def _exercise_webui() -> None:
 
 def test_real_browser_webui_main_interactions() -> None:
     asyncio.run(_exercise_webui())
+
+
+async def _exercise_preview_queue():
+    from playwright.async_api import async_playwright
+
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch()
+        page = await browser.new_page()
+        try:
+            await page.add_init_script(_bridge_script())
+            await page.goto(PAGE_PATH.as_uri())
+            await page.locator('[data-config-section="parameters"]').wait_for()
+            for kind in ("gallery", "custom"):
+                await page.evaluate("kind => setActiveView(kind)", kind)
+                await page.locator(f"#{kind}-preview img").wait_for()
+                calls = await page.evaluate(
+                    """async kind => {
+                        const original = state.bridge.apiPost;
+                        const calls = [];
+                        const tick = () => new Promise(resolve => setTimeout(resolve, 0));
+                        let release;
+                        const hold = new Promise(resolve => { release = resolve; });
+                        state.bridge.apiPost = async (route, body) => {
+                            calls.push(body.content);
+                            if (calls.length === 1) {
+                                await hold;
+                                return {error: 'obsolete'};
+                            }
+                            return original(route, body);
+                        };
+                        const schedule = kind === "custom" ? scheduleCustomPreview : scheduleGalleryPreview;
+                        const editor = document.getElementById(kind + "-content");
+                        for (const text of ['A', 'B', 'C']) {
+                            editor.value = text;
+                            schedule(true);
+                            await tick();
+                        }
+                        editor.value = 'D';
+                        editor.dispatchEvent(new Event('input'));
+                        release();
+                        await tick();
+                        const notice = document.querySelector('#notice').textContent;
+                        schedule(true);
+                        await tick();
+                        state.bridge.apiPost = original;
+                        return {calls, notice};
+                    }""",
+                    kind,
+                )
+                assert calls == {"calls": ["A", "D"], "notice": ""}
+                await page.locator(f"#{kind}-preview img").wait_for()
+                assert not await page.locator("#live-status.busy").count()
+        finally:
+            await browser.close()
+
+
+def test_previews_replace_waiting_drafts_and_suppress_obsolete_errors():
+    asyncio.run(_exercise_preview_queue())

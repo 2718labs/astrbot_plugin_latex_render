@@ -72,6 +72,78 @@ def _page_number_color(
     return (246, 242, 232, 220)
 
 
+def _draw_page_number(image, page_number, page_count, scale, bottom_margin):
+    font = _load_page_number_font(_page_number_font_size(scale))
+    label = f"— {page_number} / {page_count} —"
+    draw = ImageDraw.Draw(image, "RGBA")
+    bbox = draw.textbbox((0, 0), label, font=font)
+    x, y = _page_number_position(image.size, bbox, scale, bottom_margin)
+    text_box = (x + bbox[0], y + bbox[1], x + bbox[2], y + bbox[3])
+    draw.text((x, y), label, font=font, fill=_page_number_color(image, text_box, scale))
+
+
+def _draw_continuation_marker(image, previous: bool, following: bool):
+    draw = ImageDraw.Draw(image)
+    labels = []
+    if previous:
+        labels.append((12, 124, "continued"))
+    if following:
+        labels.append((max(12, image.height - 38), 132, "continues..."))
+    for y, right, label in labels:
+        draw.rounded_rectangle(
+            (14, y, right, y + 24), radius=5, fill="white", outline=(190, 190, 190)
+        )
+        draw.text((22, y + 6), label, fill=(80, 80, 80))
+
+
+def _paper_canvas(image, size: dict, width: int, scale: int):
+    pixel_width = max(1, int(size.get("width", width)) * scale)
+    pixel_height = max(1, int(size.get("height", 1123)) * scale)
+    y = max(0, int(size.get("top_margin", 76)) * scale)
+    if image.width != pixel_width:
+        height = max(1, int(image.height * pixel_width / image.width))
+        image = image.resize((pixel_width, height), PILImage.Resampling.LANCZOS)
+    canvas = PILImage.new("RGB", (pixel_width, pixel_height), "white")
+    canvas.paste(image, (0, y))
+    return canvas
+
+
+def _finish_page(
+    path: str,
+    *,
+    paper: dict | None = None,
+    width: int = 0,
+    scale: int = 1,
+    previous: bool = False,
+    following: bool = False,
+    page_number: int = 1,
+    page_count: int = 1,
+    bottom_margin: int = 20,
+) -> None:
+    """Draw all decorations on a single RGB buffer; leave completed DOM cards alone."""
+    if not paper and not (previous or following or page_count > 1):
+        return
+    if not PIL_AVAILABLE:
+        if paper:
+            raise ValueError("固定纸张分页需要 Pillow")
+        return
+    with PILImage.open(path) as source:
+        image = source.convert("RGB")
+    if paper:
+        image = _paper_canvas(image, paper, width, scale)
+    if previous or following:
+        try:
+            _draw_continuation_marker(image, previous, following)
+        except Exception as exc:
+            logger.warning(f"[HTML渲染] 添加续页标记失败: {exc}")
+    if page_count > 1:
+        try:
+            _draw_page_number(image, page_number, page_count, scale, bottom_margin)
+        except Exception as exc:
+            logger.warning(f"[HTML渲染] 添加页码失败: {exc}")
+    image.save(path, "JPEG", quality=92 if paper else 90, optimize=True)
+
+
 def _add_page_number(
     path: str,
     page_number: int,
@@ -79,62 +151,19 @@ def _add_page_number(
     scale: int,
     bottom_margin: int = 20,
 ) -> None:
-    if not PIL_AVAILABLE or page_count <= 1:
-        return
-    try:
-        with PILImage.open(path) as source:
-            image = source.convert("RGB")
-            font = _load_page_number_font(_page_number_font_size(scale))
-            label = f"— {page_number} / {page_count} —"
-            measure = ImageDraw.Draw(image)
-            bbox = measure.textbbox((0, 0), label, font=font)
-            x, y = _page_number_position(
-                image.size, bbox, scale, bottom_margin=bottom_margin
-            )
-            text_box = (
-                x + bbox[0],
-                y + bbox[1],
-                x + bbox[2],
-                y + bbox[3],
-            )
-            color = _page_number_color(image, text_box, scale)
-            overlay = PILImage.new("RGBA", image.size, (0, 0, 0, 0))
-            ImageDraw.Draw(overlay).text((x, y), label, font=font, fill=color)
-            rendered = PILImage.alpha_composite(image.convert("RGBA"), overlay)
-            rendered.convert("RGB").save(path, "JPEG", quality=90, optimize=True)
-    except Exception as exc:
-        logger.warning(f"[HTML渲染] 添加页码失败: {exc}")
+    _finish_page(
+        path,
+        page_number=page_number,
+        page_count=page_count,
+        scale=scale,
+        bottom_margin=bottom_margin,
+    )
 
 
 def _add_continuation_marker(
     path: str, continues_from_previous: bool, continues_to_next: bool
 ) -> None:
-    if not PIL_AVAILABLE or not (continues_from_previous or continues_to_next):
-        return
-    try:
-        with PILImage.open(path) as source:
-            image = source.convert("RGB")
-            draw = ImageDraw.Draw(image)
-            if continues_from_previous:
-                draw.rounded_rectangle(
-                    (14, 12, 124, 36),
-                    radius=5,
-                    fill=(255, 255, 255),
-                    outline=(190, 190, 190),
-                )
-                draw.text((22, 18), "continued", fill=(80, 80, 80))
-            if continues_to_next:
-                y = max(12, image.height - 38)
-                draw.rounded_rectangle(
-                    (14, y, 132, y + 24),
-                    radius=5,
-                    fill=(255, 255, 255),
-                    outline=(190, 190, 190),
-                )
-                draw.text((22, y + 6), "continues...", fill=(80, 80, 80))
-            image.save(path, "JPEG", quality=90, optimize=True)
-    except Exception as exc:
-        logger.warning(f"[HTML渲染] 添加续页标记失败: {exc}")
+    _finish_page(path, previous=continues_from_previous, following=continues_to_next)
 
 
 def _pad_fixed_canvas(
@@ -144,27 +173,11 @@ def _pad_fixed_canvas(
     top_margin: int,
     scale: int,
 ) -> None:
-    """Place a semantic page slice on a same-size white paper canvas."""
-
-    if not PIL_AVAILABLE:
-        raise ValueError("固定纸张分页需要 Pillow")
-    pixel_width = max(1, int(page_width * scale))
-    pixel_height = max(1, int(page_height * scale))
-    y = max(0, int(top_margin * scale))
-    with PILImage.open(path) as source:
-        slice_image = source.convert("RGB")
-        if slice_image.width != pixel_width:
-            ratio = pixel_width / max(1, slice_image.width)
-            slice_image = slice_image.resize(
-                (pixel_width, max(1, int(slice_image.height * ratio))),
-                PILImage.Resampling.LANCZOS,
-            )
-        available_height = max(1, pixel_height - y)
-        if slice_image.height > available_height:
-            slice_image = slice_image.crop((0, 0, slice_image.width, available_height))
-        canvas = PILImage.new("RGB", (pixel_width, pixel_height), "white")
-        canvas.paste(slice_image, (0, y))
-        canvas.save(path, "JPEG", quality=92, optimize=True)
+    _finish_page(
+        path,
+        paper={"width": page_width, "height": page_height, "top_margin": top_margin},
+        scale=scale,
+    )
 
 
 def _enforce_image_budget(path: str, max_output_bytes: int) -> str | None:
@@ -214,31 +227,18 @@ def postprocess_paginated_images(
 ) -> None:
     """Apply fixed canvas, continuation markers, and page numbers."""
 
-    if fixed_page_size:
-        for path in output_paths:
-            _pad_fixed_canvas(
-                path,
-                int(fixed_page_size.get("width", width)),
-                int(fixed_page_size.get("height", 1123)),
-                int(fixed_page_size.get("top_margin", 76)),
-                scale,
-            )
-
     for index, path in enumerate(output_paths, start=1):
-        _add_continuation_marker(
+        _finish_page(
             path,
-            continues_from_previous=(index - 1) in hard_breaks,
-            continues_to_next=index in hard_breaks,
+            paper=fixed_page_size,
+            width=width,
+            scale=scale,
+            previous=(index - 1) in hard_breaks,
+            following=index in hard_breaks,
+            page_number=index,
+            page_count=len(output_paths) if show_page_numbers else 1,
+            bottom_margin=page_number_bottom_margin,
         )
-    if show_page_numbers and len(output_paths) > 1:
-        for index, path in enumerate(output_paths, start=1):
-            _add_page_number(
-                path,
-                index,
-                len(output_paths),
-                scale,
-                bottom_margin=page_number_bottom_margin,
-            )
 
 
 def enforce_image_budgets(

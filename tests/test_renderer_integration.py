@@ -495,3 +495,31 @@ plain unlabelled code
     with PILImage.open(disabled_result.images[0].path) as rendered:
         assert rendered.format == "JPEG"
         assert rendered.width == 1200
+
+
+def test_capture_waits_for_late_highlighting_and_viewport_reflow():
+    from astrbot_plugin_latex_render_under_test.rendering import renderer
+
+    async def exercise():
+        try:
+            browser = await renderer._get_browser()
+            page = await browser.new_page(viewport={"width": 600, "height": 800})
+            await page.set_content("""
+                <!doctype html>
+                <style>
+                    body {margin: 0}
+                    .ready {height: 160px}
+                    @media (max-height: 200px) { .ready {height: 180px} }
+                </style>
+                <main class="page"><div class="content"></div></main>
+                <script data-astrbot-code-highlight-loader>
+                  setTimeout(() => {
+                    document.querySelector('.content').classList.add('ready');
+                    window.__ASTR_CODE_HIGHLIGHT_READY__ = true;
+                  }, 150);
+                </script>""")
+            assert await renderer._prepare_page_for_capture(page, 600) == 180
+        finally:
+            await renderer.close_browser()
+
+    asyncio.run(exercise())

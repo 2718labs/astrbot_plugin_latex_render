@@ -120,10 +120,7 @@ class RenderPipeline:
         *,
         font_scale: float = 1.0,
     ) -> RenderResult:
-        if layout == "auto":
-            return await self.render(
-                content, template, user_id, is_gif, font_scale=font_scale
-            )
+        # Explicit auto must override a configured single default.
         return await self.render(
             content,
             template,

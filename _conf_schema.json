@@ -70,7 +70,7 @@
         "type": "int",
         "description": "自动分页高度（CSS 像素）",
         "default": 3200,
-        "hint": "auto 布局按此高度在语义块边界分页；普通聊天建议 2400-4000，默认 3200；固定 A4 模板不受影响"
+        "hint": "auto 布局以此高度为上限，同一篇按内容均分为等高卡片；普通聊天建议 2400-4000，默认 3200；固定 A4 模板不受影响"
     },
     "max_pages": {
         "type": "int",
@@ -100,7 +100,7 @@
         "type": "bool",
         "description": "多页图片显示页码",
         "default": true,
-        "hint": "在每页右下角显示当前页/总页数"
+        "hint": "在多页图片底部居中显示当前页/总页数"
     },
     "browser_failure_cooldown_seconds": {
         "type": "float",

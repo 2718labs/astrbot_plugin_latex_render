@@ -4,6 +4,7 @@ import asyncio
 import io
 import os
 import time
+from pathlib import Path
 from typing import Optional
 
 from astrbot.api import logger
@@ -40,7 +41,9 @@ def _should_keep_with_next(current: dict, following: dict) -> bool:
     )
 
 
-def _group_pagination_blocks(blocks: list[dict]) -> list[dict]:
+def _group_pagination_blocks(
+    blocks: list[dict], budget: int | None = None
+) -> list[dict]:
     """Build atomic pagination groups without modifying the rendered DOM."""
 
     groups: list[dict] = []
@@ -51,6 +54,8 @@ def _group_pagination_blocks(blocks: list[dict]) -> list[dict]:
         while last_index + 1 < len(blocks) and _should_keep_with_next(
             blocks[last_index], blocks[last_index + 1]
         ):
+            if budget and blocks[last_index + 1]["bottom"] - first["top"] > budget:
+                break
             last_index += 1
         last = blocks[last_index]
         groups.append(
@@ -59,7 +64,9 @@ def _group_pagination_blocks(blocks: list[dict]) -> list[dict]:
                 "bottom": int(last["bottom"]),
                 "breakable": str(last.get("tag", "")).lower()
                 not in _HEADING_TAGS,
-                "block_indexes": list(range(index, last_index + 1)),
+                "block_indexes": [
+                    blocks[j].get("index", j) for j in range(index, last_index + 1)
+                ],
             }
         )
         index = last_index + 1
@@ -74,9 +81,10 @@ async def _collect_pagination_blocks(page) -> list[dict]:
             const root = document.querySelector('.content') || document.body;
             if (!root) return [];
             const children = Array.from(root.children);
-            return children.map((el) => {
+            return children.map((el, index) => {
                 const rect = el.getBoundingClientRect();
                 return {
+                    index,
                     top: Math.max(0, Math.floor(rect.top + window.scrollY)),
                     bottom: Math.max(0, Math.ceil(rect.bottom + window.scrollY)),
                     tag: el.tagName.toLowerCase(),
@@ -102,92 +110,64 @@ def _pack_into_pages(
 
     pages: list[list[int]] = []
     hard_pages: set[int] = set()
-    page_top: int | None = None
-    current: list[int] | None = None
+    page_top = 0
     for group in groups:
-        top = int(group["top"])
-        bottom = int(group["bottom"])
-        if current is None:
+        top, bottom = int(group["top"]), int(group["bottom"])
+        if not pages or bottom - page_top > page_height:
+            pages.append([])
             page_top = top
-            current = []
-        if bottom - page_top <= page_height:
-            current.extend(group["block_indexes"])
-        else:
-            pages.append(current)
-            page_top = top
-            current = list(group["block_indexes"])
-            if bottom - top > page_height:
-                hard_pages.add(len(pages))
-    if current is not None:
-        pages.append(current)
+        if bottom - top > page_height:
+            hard_pages.add(len(pages) - 1)
+        pages[-1].extend(group["block_indexes"])
+
     if len(pages) > max_pages:
         raise ValueError(f"分页结果为 {len(pages)} 页，超过最多 {max_pages} 页")
     return pages, hard_pages
 
 
-async def _measure_page_content_height(page, page_height: int) -> int:
-    """Return the usable content height of a fixed-height page container."""
+_CARD_LAYOUT = Path(__file__).with_name("card_layout.js").read_text(encoding="utf-8")
+_CARD_SELECTOR = "[data-astr-render-page]"
 
-    chrome = await page.evaluate(
-        """() => {
-            const root = document.querySelector('.content');
-            if (!root) return 0;
-            const cs = getComputedStyle(root.parentElement);
-            return (
-                parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom) +
-                parseFloat(cs.borderTopWidth) + parseFloat(cs.borderBottomWidth)
-            );
-        }"""
-    )
-    return max(400, int(page_height) - int(chrome or 0))
+
+def _balanced_pages(
+    groups: list[dict], budget: int, max_pages: int
+) -> tuple[list[list[int]], int]:
+    """Find the shortest common height that preserves the greedy page count."""
+    pages, hard = _pack_into_pages(groups, budget, max_pages)
+    if not pages or hard:
+        raise ValueError("内容无法在页高上限内完整显示，请拆分内容或调大页高")
+    low = max(group["bottom"] - group["top"] for group in groups)
+    high = budget
+    while low < high:
+        middle = (low + high) // 2
+        trial, _ = _pack_into_pages(groups, middle, len(groups))
+        if len(trial) <= len(pages):
+            high, pages = middle, trial
+        else:
+            low = middle + 1
+    return pages, high
 
 
 async def _inject_page_containers(
     page,
     page_block_indexes: list[list[int]],
     page_height: int,
-) -> list[tuple[int, int]]:
-    """Move blocks into cloned fixed-height page containers."""
-
+    *,
+    max_height: int,
+    show_page_numbers: bool,
+) -> None:
+    """Mount and check all cards before producing the first image."""
     result = await page.evaluate(
-        """([assignments, pageHeight]) => {
-            const root = document.querySelector('.content');
-            if (!root || root.dataset.paginationDone) return null;
-            root.dataset.paginationDone = '1';
-            const children = Array.from(root.children);
-            const pageTpl = root.parentElement;
-            const container = pageTpl.parentElement;
-            assignments.forEach((blockIndexes, pi) => {
-                let pageEl = pageTpl;
-                if (pi > 0) {
-                    pageEl = pageTpl.cloneNode(true);
-                    const contentEl = pageEl.querySelector('.content');
-                    while (contentEl.firstChild) {
-                        contentEl.removeChild(contentEl.firstChild);
-                    }
-                    container.appendChild(pageEl);
-                }
-                const contentEl = pageEl.querySelector('.content');
-                for (const bi of blockIndexes) {
-                    contentEl.appendChild(children[bi]);
-                }
-                pageEl.style.height = pageHeight + 'px';
-                pageEl.style.overflow = 'hidden';
-                pageEl.style.boxShadow = 'none';
-            });
-            const pages = Array.from(container.children).filter(
-                (el) => el.classList.contains('page') || el.classList.contains('aurora-card')
-            );
-            return pages.map((el) => {
-                const r = el.getBoundingClientRect();
-                return [Math.round(r.top + window.scrollY), Math.round(r.bottom + window.scrollY)];
-            });
-        }""",
-        [page_block_indexes, page_height],
+        _CARD_LAYOUT,
+        {
+            "assignments": page_block_indexes,
+            "height": page_height,
+            "maxHeight": max_height,
+            "showNumbers": show_page_numbers,
+        },
     )
-    if result is None:
-        raise RuntimeError("分页容器注入失败")
-    return [(int(top), int(bottom)) for top, bottom in result]
+    if not result or result.get("error"):
+        raise ValueError((result or {}).get("error", "分页容器未生成"))
 
 
 async def _calculate_page_slices(
@@ -287,18 +267,34 @@ async def _plan_page_capture(
         )
         return page_windows, hard_breaks
 
-    blocks = await _collect_pagination_blocks(page)
-    groups = _group_pagination_blocks(blocks)
-    usable_height = await _measure_page_content_height(page, int(page_height))
-    usable_height = max(400, usable_height - CAPTURE_BOTTOM_PADDING)
-    page_block_indexes, hard_pages = _pack_into_pages(
-        groups, usable_height, max(1, int(options.max_pages))
+    # Prepare only normal cards. A4 and free-form HTML without a card
+    # container use semantic clip windows, never DOM reconstruction.
+    prepared = await page.evaluate(
+        _CARD_LAYOUT,
+        {
+            "height": page_height - CAPTURE_BOTTOM_PADDING,
+            "maxPages": options.max_pages,
+            "showNumbers": options.show_page_numbers,
+        },
     )
-    hard_breaks = {page_index + 1 for page_index in hard_pages}
-    if len(page_block_indexes) > 1:
-        await _inject_page_containers(page, page_block_indexes, int(page_height))
-        return None, hard_breaks
-    return [(0, full_height)], hard_breaks
+    if prepared is None:
+        return await _calculate_page_slices(
+            page, full_height, page_height, options.max_pages
+        )
+    if prepared.get("error"):
+        raise ValueError(prepared["error"])
+    budget = prepared["budget"]
+    blocks = await _collect_pagination_blocks(page)
+    groups = _group_pagination_blocks(blocks, budget)
+    pages, used = _balanced_pages(groups, budget, options.max_pages)
+    await _inject_page_containers(
+        page,
+        pages,
+        page_height - budget + used,
+        max_height=page_height,
+        show_page_numbers=options.show_page_numbers,
+    )
+    return None, set()
 
 
 def _page_output_path(output_image_path: str, index: int) -> str:
@@ -323,11 +319,11 @@ async def _capture_paginated_images(
     page_count = (
         len(page_windows)
         if page_windows is not None
-        else await page.locator(".page, .aurora-card").count()
+        else await page.locator(_CARD_SELECTOR).count()
     )
     output_paths: list[str] = []
     for index in range(page_count):
-        path = _page_output_path(options.output_image_path, index)
+        path = _page_output_path(options.output_image_path, index + 1)
         if page_windows is not None:
             start, end = page_windows[index]
             await page.screenshot(
@@ -343,7 +339,7 @@ async def _capture_paginated_images(
             )
         else:
             await (
-                page.locator(".page, .aurora-card")
+                page.locator(_CARD_SELECTOR)
                 .nth(index)
                 .screenshot(path=path, type="jpeg", quality=92)
             )
@@ -355,7 +351,7 @@ async def _capture_paginated_images(
         fixed_page_size=options.fixed_page_size,
         width=options.width,
         scale=options.scale,
-        show_page_numbers=options.show_page_numbers,
+        show_page_numbers=options.show_page_numbers and page_windows is not None,
         page_number_bottom_margin=options.page_number_bottom_margin,
     )
     return output_paths

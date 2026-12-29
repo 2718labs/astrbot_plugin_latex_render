@@ -852,7 +852,8 @@
       },
       previewTimer: null,
       previewGeneration: 0,
-      customPreviewTimer: null,
+      previewRunning: false,
+      nextPreview: null,
       customPreviewGeneration: 0,
       pendingAction: "",
       pendingActionTimer: null,
@@ -945,6 +946,13 @@
       return false;
     }
     function setActiveView(view) {
+      if (view !== state.activeView) {
+        clearTimeout(state.previewTimer);
+        state.nextPreview = null;
+        ++state.previewGeneration;
+        ++state.customPreviewGeneration;
+        if (state.previewRunning) setBusy(false);
+      }
       state.activeView = ["config", "gallery", "custom"].includes(view) ? view : "config";
       $$(".tab").forEach(tab => {
         const active = tab.dataset.view === state.activeView;
@@ -960,8 +968,9 @@
       if (state.activeView === "gallery" && !state.galleryImages.length) {
         scheduleGalleryPreview(true);
       }
-      if (state.activeView === "custom" && !state.customLoaded) {
-        loadCustomSlot();
+      if (state.activeView === "custom") {
+        if (!state.customLoaded) loadCustomSlot();
+        else if (!state.customImages.length) scheduleCustomPreview(true);
       }
     }
     function templateByName(name) {
@@ -1354,10 +1363,31 @@
       $(`#${kind}-preview`).innerHTML = `<div class="preview-empty"><div class="spinner"></div>正在调用 Chromium 排版……</div>`;
       $(`#${kind}-preview-nav`).innerHTML = "";
     }
+    // Never enqueue intermediate drafts behind a slow Chromium render.
+    function queuePreview(kind, run, delay) {
+      state[kind + "Images"] = [];
+      if (state.activeView !== kind) return;
+      clearTimeout(state.previewTimer);
+      state.nextPreview = null;
+      state.previewTimer = setTimeout(async () => {
+        state.nextPreview = run;
+        if (state.previewRunning) return;
+        state.previewRunning = true;
+        try {
+          while (state.nextPreview) {
+            const latest = state.nextPreview;
+            state.nextPreview = null;
+            await latest();
+          }
+        } finally {
+          state.previewRunning = false;
+        }
+      }, delay);
+    }
     async function runGalleryPreview() {
       const template = templateByName(state.selectedTemplate);
       if (!template) return;
-      const generation = ++state.previewGeneration;
+      const generation = state.previewGeneration;
       previewLoading("gallery");
       setBusy(true, "正在更新预览");
       try {
@@ -1378,12 +1408,12 @@
         renderPreview("gallery");
         showError(error.message);
       } finally {
-        if (generation === state.previewGeneration) setBusy(false);
+        if (state.activeView === "gallery") setBusy(false);
       }
     }
     function scheduleGalleryPreview(immediate = false) {
-      clearTimeout(state.previewTimer);
-      state.previewTimer = setTimeout(runGalleryPreview, immediate ? 0 : 550);
+      ++state.previewGeneration;
+      queuePreview("gallery", runGalleryPreview, immediate ? 0 : 550);
     }
 
     async function loadCustomSlot({ preview = true } = {}) {
@@ -1414,7 +1444,7 @@
       if (preview) scheduleCustomPreview(true);
     }
     async function runCustomPreview() {
-      const generation = ++state.customPreviewGeneration;
+      const generation = state.customPreviewGeneration;
       previewLoading("custom");
       setBusy(true, "正在更新 Custom 预览");
       try {
@@ -1437,12 +1467,12 @@
         renderPreview("custom");
         showError(error.message);
       } finally {
-        if (generation === state.customPreviewGeneration) setBusy(false);
+        if (state.activeView === "custom") setBusy(false);
       }
     }
     function scheduleCustomPreview(immediate = false) {
-      clearTimeout(state.customPreviewTimer);
-      state.customPreviewTimer = setTimeout(runCustomPreview, immediate ? 0 : 700);
+      ++state.customPreviewGeneration;
+      queuePreview("custom", runCustomPreview, immediate ? 0 : 700);
     }
     async function saveCustomSlot(message = "Custom 已保存，可在模板画廊直接调用") {
       setBusy(true, "正在保存 Custom");

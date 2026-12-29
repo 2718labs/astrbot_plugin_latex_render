@@ -1,6 +1,5 @@
 """Browser-page preparation before any capture or pagination measurement."""
 
-import asyncio
 import json
 import os
 from typing import Dict
@@ -54,81 +53,76 @@ def _get_font_mime(path: str) -> str:
     }.get(extension, "application/octet-stream")
 
 
+_MEASURE_HEIGHT = f"""() => {{
+    const docEl = document.documentElement;
+    const body = document.body;
+    // Measure the actual card, not the initial 800px viewport or a synthetic bottom strip.
+    const card = document.querySelector('body > :is(.page, .aurora-card, .broadside) > .content');
+    if (card && body.offsetHeight > 0 && body.scrollHeight <= body.offsetHeight + 1) {{
+        return Math.ceil(body.getBoundingClientRect().bottom + window.scrollY);
+    }}
+    const heights = [
+        docEl ? docEl.scrollHeight : 0,
+        docEl ? docEl.offsetHeight : 0,
+        docEl ? docEl.clientHeight : 0,
+        body ? body.scrollHeight : 0,
+        body ? body.offsetHeight : 0,
+        body ? body.clientHeight : 0,
+    ];
+
+    let maxBottom = 0;
+    for (const el of document.querySelectorAll('*')) {{
+        const rect = el.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) continue;
+        const bottom = rect.bottom + window.scrollY;
+        if (bottom > maxBottom) {{
+            maxBottom = bottom;
+        }}
+    }}
+
+    return Math.max(...heights, Math.ceil(maxBottom + {CAPTURE_BOTTOM_PADDING}));
+}}"""
+
+_STABILIZE_LAYOUT = """async rounds => {
+    const measure = __MEASURE_HEIGHT__;
+    const loader = document.querySelector('[data-astrbot-code-highlight-loader]');
+    if (loader && !window.__ASTR_CODE_HIGHLIGHT_READY__) {
+        const deadline = performance.now() + 3000;
+        while (!window.__ASTR_CODE_HIGHLIGHT_READY__ && performance.now() < deadline) {
+            await new Promise(resolve => setTimeout(resolve, 25));
+        }
+    }
+    const pending = Array.from(document.images).filter(img => !img.complete && img.loading !== 'lazy');
+    if (pending.length) {
+        await Promise.race([
+            Promise.allSettled(pending.map(img => img.decode())),
+            new Promise(resolve => setTimeout(resolve, 3000))
+        ]);
+    }
+
+    let previous = null;
+    for (let i = 0; i < rounds; i++) {
+        await new Promise(resolve => requestAnimationFrame(resolve));
+        if (document.fonts) await document.fonts.ready;
+        const height = measure();
+        if (height === previous) return height;
+        previous = height;
+    }
+    return previous;
+}""".replace("__MEASURE_HEIGHT__", _MEASURE_HEIGHT)
+
+
 async def _measure_capture_height(page) -> int:
     """Measure a conservative capture height so the last line is not clipped."""
 
-    height = await page.evaluate(
-        f"""() => {{
-            const docEl = document.documentElement;
-            const body = document.body;
-            const heights = [
-                docEl ? docEl.scrollHeight : 0,
-                docEl ? docEl.offsetHeight : 0,
-                docEl ? docEl.clientHeight : 0,
-                body ? body.scrollHeight : 0,
-                body ? body.offsetHeight : 0,
-                body ? body.clientHeight : 0,
-            ];
-
-            let maxBottom = 0;
-            for (const el of document.querySelectorAll('*')) {{
-                const rect = el.getBoundingClientRect();
-                if (rect.width <= 0 || rect.height <= 0) continue;
-                const bottom = rect.bottom + window.scrollY;
-                if (bottom > maxBottom) {{
-                    maxBottom = bottom;
-                }}
-            }}
-
-            return Math.max(...heights, Math.ceil(maxBottom + {CAPTURE_BOTTOM_PADDING}));
-        }}"""
-    )
-    return max(int(height), 200)
+    return max(int(await page.evaluate(_MEASURE_HEIGHT)), 1)
 
 
 async def _stabilize_layout(page, rounds: int = 3) -> int:
-    """Wait for code highlighting and fonts to settle, then measure the page."""
+    """Wait for assets and consecutive matching frames in a single browser call."""
 
-    stable_height = 200
-    for _ in range(rounds):
-        await page.evaluate(
-            """() => {
-                const loader = document.querySelector('[data-astrbot-code-highlight-loader]');
-                if (!loader || window.__ASTR_CODE_HIGHLIGHT_READY__) {
-                    return Promise.resolve();
-                }
-                return new Promise(resolve => {
-                    const started = Date.now();
-                    const tick = () => {
-                        if (window.__ASTR_CODE_HIGHLIGHT_READY__) {
-                            resolve();
-                            return;
-                        }
-                        if (Date.now() - started > 3000) {
-                            window.__ASTR_CODE_HIGHLIGHT_READY__ = true;
-                            resolve();
-                            return;
-                        }
-                        setTimeout(tick, 25);
-                    };
-                    tick();
-                });
-            }"""
-        )
-        await page.evaluate(
-            """() => {
-                if (!document.fonts || !document.fonts.ready) {
-                    return Promise.resolve();
-                }
-                return document.fonts.ready.catch(() => {});
-            }"""
-        )
-        await page.evaluate(
-            "() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))"
-        )
-        stable_height = await _measure_capture_height(page)
-        await asyncio.sleep(0.05)
-    return stable_height
+    height = await page.evaluate(_STABILIZE_LAYOUT, max(1, rounds))
+    return max(int(height), 1)
 
 
 async def _prepare_page_for_capture(page, width: int) -> int:

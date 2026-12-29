@@ -15,7 +15,6 @@ from .capture import (
     _get_animation_duration,
     _group_pagination_blocks,
     _inject_page_containers,
-    _measure_page_content_height,
     _pack_into_pages,
     _page_output_path,
     _plan_page_capture,
@@ -129,9 +128,7 @@ async def close_browser() -> None:
 async def _get_browser():
     """Return the reusable browser, creating it when needed."""
 
-    global _browser_instance
-    if _browser_instance is None or not _browser_instance.is_connected():
-        await init_browser()
+    await init_browser()
     return _browser_instance
 
 
@@ -175,7 +172,7 @@ _render_gif_images = render_gif_images
 async def html_to_image_playwright(options: RenderOptions) -> BrowserRenderResult:
     """Render HTML by coordinating the prepare, capture, and post-process phases."""
 
-    global _browser_instance, _last_browser_error, _last_render_seconds
+    global _last_browser_error, _last_render_seconds
     started_at = time.perf_counter()
     context = None
     try:
@@ -248,20 +245,18 @@ async def html_to_image_playwright(options: RenderOptions) -> BrowserRenderResul
 
             logger.error(traceback.format_exc())
 
-        if not isinstance(exc, MathQualityError):
-            _browser_instance = None
         _cleanup_output_family(options.output_image_path)
         _last_browser_error = str(exc)
         _last_render_seconds = time.perf_counter() - started_at
         if isinstance(exc, MathQualityError):
             error_code = exc.code
             error_metrics = exc.metrics
-        elif isinstance(exc, ValueError) and (
-            "上限" in str(exc) or "超过" in str(exc)
-        ):
+        elif isinstance(exc, ValueError):
             error_code = "resource_limit"
             error_metrics = {}
         else:
+            # A page failure does not own the shared browser. The next acquisition
+            # checks connectivity and replaces a dead instance under the lock.
             error_code = "browser_error"
             error_metrics = {}
         return BrowserRenderResult(

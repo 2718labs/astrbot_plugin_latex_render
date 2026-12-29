@@ -40,7 +40,7 @@ def test_test_command_without_text_uses_builtin_content(
     assert layout == "auto"
 
 
-def test_switch_and_list_commands_update_user_default(
+def test_switch_and_list_commands_update_session_preference(
     plugin, fake_event_type, collect_results
 ) -> None:
     switch_event = fake_event_type("/切换 novel")
@@ -52,7 +52,8 @@ def test_switch_and_list_commands_update_user_default(
         collect_results(plugin.cmd_list_templates(fake_event_type("/查看")))
     )
 
-    assert plugin.templates.user_defaults == {"user-1": "novel"}
+    assert plugin.actions.event_template(switch_event) == "novel"
+    assert not plugin.templates.user_defaults
     assert "已切换默认模板为: novel" in switch_results[0].payload
     assert "novel ← 当前" in list_results[0].payload
 

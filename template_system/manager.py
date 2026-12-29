@@ -46,6 +46,7 @@ class TemplateManager:
         self.TEMPLATE_DIR = template_dir
         self.CUSTOM_TEMPLATE_DIR = custom_template_dir
         self.templates: Dict[str, str] = {}
+        self._sources: dict[str, tuple[tuple[int, ...], str]] = {}
         self.template_id_map: Dict[int, str] = {}
         self.manifest: Dict[str, Dict[str, Any]] = {}
         self.custom_manifest: Dict[str, Dict[str, Any]] = {}
@@ -84,9 +85,24 @@ class TemplateManager:
             logger.warning(f"[HTML渲染] {label} manifest 读取失败: {exc}")
         return {}
 
+    def _read_source(self, path: str) -> str:
+        """Reuse unchanged files, including across discovery and prompt lookups."""
+        stat = os.stat(path)
+        stamp = (stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
+        cached = self._sources.get(path)
+        if cached and cached[0] == stamp:
+            return cached[1]
+        with open(path, "r", encoding="utf-8") as handle:
+            source = handle.read()
+        if len(self._sources) >= 64:
+            self._sources.pop(next(iter(self._sources)))
+        self._sources[path] = stamp, source
+        return source
+
     async def load_templates(self):
         """Preload templates from disk for startup diagnostics."""
         self.templates = {}
+        self._sources.clear()
         self.load_manifest()
         os.makedirs(self.TEMPLATE_DIR, exist_ok=True)
         if self.CUSTOM_TEMPLATE_DIR:
@@ -95,8 +111,7 @@ class TemplateManager:
         for template_name in self.get_available_templates():
             filepath = self._template_path(template_name)
             try:
-                with open(filepath, "r", encoding="utf-8") as handle:
-                    self.templates[template_name] = handle.read()
+                self.templates[template_name] = self._read_source(filepath)
                 logger.info(f"[HTML渲染] 已加载模板: {template_name}")
             except Exception as exc:
                 logger.error(f"[HTML渲染] 加载模板 {filepath} 失败: {exc}")
@@ -112,35 +127,18 @@ class TemplateManager:
         Built-in templates follow manifest order, then custom templates alphabetically,
         so the default template stays stable as new built-ins are added.
         """
-        templates = set()
-        for directory in self._template_directories():
-            if not os.path.isdir(directory):
-                continue
-            for filename in os.listdir(directory):
-                if not filename.endswith(".html"):
-                    continue
-                filepath = os.path.join(directory, filename)
-                try:
-                    with open(filepath, "r", encoding="utf-8") as handle:
-                        if "{{content}}" in handle.read():
-                            templates.add(filename[:-5])
-                        else:
-                            logger.warning(
-                                f"[HTML渲染] 已忽略缺少 {{{{content}}}} 占位符的模板: {filepath}"
-                            )
-                except Exception as exc:
-                    logger.warning(f"[HTML渲染] 已忽略无法读取的模板 {filepath}: {exc}")
-        builtin = {
-            name
-            for name in templates
-            if os.path.isfile(os.path.join(self.TEMPLATE_DIR, f"{name}.html"))
-        }
+        builtin = set(self.get_builtin_templates())
+        custom = (
+            set(self._available_in_directory(self.CUSTOM_TEMPLATE_DIR))
+            if self.CUSTOM_TEMPLATE_DIR
+            else set()
+        )
         manifest_index = {name: index for index, name in enumerate(self.manifest)}
         builtin_sorted = sorted(
             builtin,
             key=lambda name: (manifest_index.get(name, len(self.manifest)), name),
         )
-        custom_sorted = sorted(templates - builtin)
+        custom_sorted = sorted(custom - builtin)
         return builtin_sorted + custom_sorted
 
     def get_builtin_templates(self) -> List[str]:
@@ -156,8 +154,7 @@ class TemplateManager:
             if name not in builtins
         ]
 
-    @staticmethod
-    def _available_in_directory(directory: str) -> List[str]:
+    def _available_in_directory(self, directory: str) -> List[str]:
         if not os.path.isdir(directory):
             return []
         result: list[str] = []
@@ -166,18 +163,15 @@ class TemplateManager:
                 continue
             path = os.path.join(directory, filename)
             try:
-                with open(path, "r", encoding="utf-8") as handle:
-                    if "{{content}}" in handle.read():
-                        result.append(filename[:-5])
-            except OSError:
-                continue
+                if "{{content}}" in self._read_source(path):
+                    result.append(filename[:-5])
+                else:
+                    logger.warning(
+                        f"[HTML渲染] 已忽略缺少 {{{{content}}}} 占位符的模板: {path}"
+                    )
+            except (OSError, UnicodeError) as exc:
+                logger.warning(f"[HTML渲染] 已忽略无法读取的模板 {path}: {exc}")
         return sorted(set(result))
-
-    def _template_directories(self) -> list[str]:
-        directories = [self.TEMPLATE_DIR]
-        if self.CUSTOM_TEMPLATE_DIR:
-            directories.append(self.CUSTOM_TEMPLATE_DIR)
-        return directories
 
     def _template_path(self, template_name: str) -> str:
         if template_name in self.get_custom_templates() and self.CUSTOM_TEMPLATE_DIR:
@@ -208,8 +202,7 @@ class TemplateManager:
             raise FileNotFoundError(f"模板不存在: {template_name} ({filepath})")
 
         try:
-            with open(filepath, "r", encoding="utf-8") as handle:
-                content = handle.read()
+            content = self._read_source(filepath)
         except Exception as exc:
             raise RuntimeError(f"读取模板失败: {template_name}: {exc}") from exc
 
@@ -229,8 +222,7 @@ class TemplateManager:
             return None
 
         try:
-            with open(filepath, "r", encoding="utf-8") as handle:
-                raw_html = handle.read()
+            raw_html = self._read_source(filepath)
         except Exception as exc:
             logger.error(f"[HTML渲染] 读取模板 {template_name} 失败: {exc}")
             return None

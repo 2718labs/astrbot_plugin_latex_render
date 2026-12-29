@@ -128,7 +128,7 @@ def test_basic_settings_use_layered_cards_and_explanatory_tooltips(
         "step": 100,
         "unit": "CSS px",
         "hint": (
-            "auto 超过该高度后按顶层语义块装箱到固定高度页面；"
+            "auto 以该高度为上限，同一篇按内容均分为等高卡片；"
             "普通聊天建议 2400–4000，默认 3200。固定 A4 模板不受影响。"
         ),
         "value": 3200,
