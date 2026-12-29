@@ -178,7 +178,7 @@ $$
             "display_name": "Classic 知识卡",
             "description": "手机阅读的讲题卡：长文按页分屏，公式、代码与表格一页一屏。",
             "scene": "knowledge",
-            "tags": ["手机阅读", "讲题讲解", "公式推导", "代码示例"],
+            "tags": ["手机阅读", "手机阅读", "讲题讲解", "公式推导", "代码示例"],
             "source": "builtin",
             "editable": False,
             "base_template": "classic",
@@ -541,3 +541,73 @@ async def _exercise_preview_queue():
 
 def test_previews_replace_waiting_drafts_and_suppress_obsolete_errors():
     asyncio.run(_exercise_preview_queue())
+
+
+async def _exercise_compact_gallery():
+    from playwright.async_api import async_playwright
+
+    async with async_playwright() as playwright:
+        browser = await playwright.chromium.launch()
+        page = await browser.new_page(viewport={"width": 390, "height": 844})
+        try:
+            await page.add_init_script(_bridge_script())
+            await page.goto(PAGE_PATH.as_uri())
+            await page.get_by_role("switch", name="代码高亮与语言标识").wait_for()
+            await page.get_by_role("tab", name="模板画廊").click()
+            await page.locator("#gallery-preview img").wait_for()
+            active = page.locator('.template-card[aria-pressed="true"]')
+            assert await active.locator(".pill").all_text_contents() == [
+                "手机阅读",
+                "讲题讲解",
+            ]
+            search = page.locator("#template-search")
+            await search.fill("公式推导")
+            assert await page.locator(".template-card").count() == 1
+            assert await active.is_visible()
+            await search.fill("")
+            await page.evaluate("window.scrollTo(0, 0)")
+            preview = await page.locator("#gallery-preview").bounding_box()
+            assert preview and preview["y"] < 720
+
+            toggle = page.get_by_role("button", name="排版参数")
+            assert not await page.locator("#style-controls").is_visible()
+            await toggle.click()
+            assert await page.locator("#style-controls").is_visible()
+            value = page.locator('[data-style-number="classic_font_size"]')
+            slider = page.locator('[data-style-range="classic_font_size"]')
+            progress = "node => node.style.getPropertyValue('--fill')"
+            initial = await slider.evaluate(progress)
+            assert initial
+            await value.fill("26")
+            assert await slider.input_value() == "26"
+            assert await slider.evaluate(progress) != initial
+            await toggle.click()
+            assert await value.input_value() == "26"
+            await page.locator("#save-style").click()
+            await page.wait_for_function(
+                """() => window.__bridgeCalls.some(c =>
+                    c.route === 'page/config' && c.body.values.classic_font_size === 26)"""
+            )
+            await page.wait_for_function(
+                """() => window.__bridgeCalls.filter(c => c.route === 'page/preview').length >= 2"""
+            )
+            await page.locator("#gallery-preview img").wait_for()
+            await page.locator('[data-template="custom"]').click()
+            assert not await page.locator("#save-style").is_visible()
+            assert await page.locator("#edit-custom-template").is_visible()
+            await page.locator('[data-template="classic"]').click()
+
+            await page.emulate_media(color_scheme="dark")
+            for width in (320, 768, 1024, 1360):
+                await page.set_viewport_size({"width": width, "height": 800})
+                assert await page.evaluate(
+                    "document.documentElement.scrollWidth <= innerWidth"
+                )
+                assert await slider.is_visible() == (width > 820)
+                assert await toggle.is_visible() == (width <= 820)
+        finally:
+            await browser.close()
+
+
+def test_gallery_traits_search_and_responsive_adjustments():
+    asyncio.run(_exercise_compact_gallery())
