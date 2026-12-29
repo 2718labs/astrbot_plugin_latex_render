@@ -8,7 +8,7 @@
 
 <p align="center">
     <a href="https://github.com/AstrBotDevs/AstrBot"><img src="https://img.shields.io/badge/AstrBot-Plugin-5B67F1?style=flat-square" alt="AstrBot Plugin" /></a>
-    <img src="https://img.shields.io/github/v/release/6TBWhite/astrbot_plugin_latex_render?style=flat-square" alt="Release" />
+    <img src="https://img.shields.io/github/v/release/2718labs/astrbot_plugin_latex_render?style=flat-square" alt="Release" />
     <a href="https://www.python.org/"><img src="https://img.shields.io/badge/Python-3-3776AB?style=flat-square&logo=python&logoColor=white" alt="Python 3" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-2F855A?style=flat-square" alt="MIT License" /></a>
   </p>
@@ -31,7 +31,7 @@ LaTeX Render 给 AstrBot 增加 `latex_render_to_image` 与 `latex_render_templa
 
 插件不接管正常回复，也不依赖在线排版服务。MathJax 随插件离线提供，内置模板只使用宿主机字体；是否出图、写什么内容、选哪个模板，仍由当前 Agent 和用户指令决定。
 
-当前发布版本为 `1.3.2`，要求 AstrBot `>=4.26.3`。
+当前发布版本为 `1.3.3`，要求 AstrBot `>=4.26.3`。
 
 ## 核心能力
 
@@ -99,12 +99,12 @@ data/plugin_data/astrbot_plugin_latex_render/
 
 ### 安装
 
-推荐在 AstrBot WebUI 的插件市场中搜索“LaTeX / Markdown 图片渲染”并安装。若暂未检索到，可从 [GitHub Releases](https://github.com/6TBWhite/astrbot_plugin_latex_render/releases) 下载 ZIP，再进入“AstrBot 插件 → 安装插件 → 从文件安装”上传。
+推荐在 AstrBot WebUI 的插件市场中搜索“LaTeX / Markdown 图片渲染”并安装。若暂未检索到，可从 [GitHub Releases](https://github.com/2718labs/astrbot_plugin_latex_render/releases) 下载 ZIP，再进入“AstrBot 插件 → 安装插件 → 从文件安装”上传。
 
 也可以在支持仓库地址安装的界面中使用：
 
 ```text
-https://github.com/6TBWhite/astrbot_plugin_latex_render
+https://github.com/2718labs/astrbot_plugin_latex_render
 ```
 
 安装或更新后，请重载插件或重启 AstrBot。
@@ -116,7 +116,7 @@ Python 依赖、浏览器二进制和操作系统组件采用不同的安装方�
 | 依赖                              | 默认处理方式                             | 是否可能需要手动安装                      |
 | ------------------------------- | ---------------------------------- | ------------------------------- |
 | `playwright`、`mistune`、`Pillow` | AstrBot 根据 `requirements.txt` 自动安装 | 仅在 AstrBot 自动安装失败时              |
-| Chromium headless shell         | 插件首次启动时自动下载到插件数据目录                 | 网络受限、无写入权限或自动下载失败时              |
+| Chromium headless shell         | 优先复用本地同版缓存，缺失时下载到插件数据目录                 | 网络受限、无写入权限或自动下载失败时              |
 | Chromium 系统库                    | 需要由具备 root 权限的用户安装                 | **Linux / Docker 精简镜像通常必须手动安装** |
 | CJK 中文字体                        | 使用宿主机已有字体                          | **裸 Linux / 精简容器通常必须手动安装**      |
 
@@ -158,7 +158,11 @@ fc-list :lang=zh | head
 
 #### 3. 自动下载 Chromium 失败时
 
-启动日志会输出插件实际使用的 `Playwright 浏览器路径`。手动安装时必须将 `PLAYWRIGHT_BROWSERS_PATH` 设置为该路径；否则浏览器二进制会写入 Playwright 默认缓存目录，插件仍会判定目标目录中缺少 Chromium。
+插件先检查专属目录，再检查运行 AstrBot 的用户的 Playwright 默认缓存。只复用当前平台、当前 Playwright 所需 revision 的 Chromium headless shell，不复制文件，也不创建软链接。若复用了默认缓存，请保留其中的浏览器文件。
+
+Linux 默认缓存为 `~/.cache/ms-playwright`（设置了 `XDG_CACHE_HOME` 时为其下的 `ms-playwright`），macOS 为 `~/Library/Caches/ms-playwright`，Windows 为 `%LOCALAPPDATA%\ms-playwright`。Docker 部署请检查**容器内**对应用户的缓存，宿主机上的文件不会自动共享。
+
+两处都没有可用文件时，插件才会下载到专属目录。若自动安装失败，直接复制启动日志里的命令，在同一环境执行，成功后重载插件。也可按以下示例替换为日志中的 `Playwright 浏览器路径`，并使用 AstrBot 所在的 Python 环境。
 
 Linux / macOS：
 
@@ -350,9 +354,9 @@ MathJax 使用仓库内的 `assets/mathjax-tex-svg.js`，正常渲染无需连�
 1. 找到启动日志中的 `Playwright 浏览器路径`。
 2. 按“自动下载 Chromium 失败时”设置同一个 `PLAYWRIGHT_BROWSERS_PATH`。
 3. 在 AstrBot 的 Python 环境中重新安装 headless shell。
-4. Linux 再执行 `python -m playwright install-deps chromium`。
+4. Linux 若缺少系统库，再执行 `python -m playwright install-deps chromium`。
 
-AstrBot 更新后通常无需删除浏览器目录。该目录位于 `data/plugin_data` 下，可随 AstrBot 数据备份一并保留。
+AstrBot 更新后通常无需删除浏览器目录。专属目录位于 `data/plugin_data` 下，可随 AstrBot 数据备份一并保留；复用的默认缓存不在该备份内。
 
 ### 中文显示成方块
 

@@ -58,15 +58,23 @@ GIF_AVAILABLE = PIL_AVAILABLE
 _playwright_instance = None
 _browser_instance = None
 _browser_lock = asyncio.Lock()
+_browser_executable: Optional[str] = None
 _last_browser_error = ""
 _last_render_seconds = 0.0
 
 
-async def init_browser() -> None:
+async def launch_chromium(playwright):
+    """Use the same plugin-local binary for pooled, standalone and probe launches."""
+    return await playwright.chromium.launch(executable_path=_browser_executable)
+
+
+async def init_browser(*, executable_path: Optional[str] = None) -> None:
     """Initialize the reusable browser instance."""
 
-    global _playwright_instance, _browser_instance
+    global _playwright_instance, _browser_instance, _browser_executable
     async with _browser_lock:
+        if executable_path is not None:
+            _browser_executable = executable_path
         if _browser_instance is not None:
             try:
                 if _browser_instance.is_connected():
@@ -84,7 +92,7 @@ async def init_browser() -> None:
 
             if _playwright_instance is None:
                 _playwright_instance = await async_playwright().start()
-            _browser_instance = await _playwright_instance.chromium.launch()
+            _browser_instance = await launch_chromium(_playwright_instance)
             logger.info("[HTML渲染] 浏览器实例已启动（复用模式）")
         except Exception as exc:
             if _playwright_instance is not None:
@@ -100,7 +108,7 @@ async def init_browser() -> None:
 async def close_browser() -> None:
     """Close the reusable browser instance."""
 
-    global _playwright_instance, _browser_instance
+    global _playwright_instance, _browser_instance, _browser_executable
     async with _browser_lock:
         if _browser_instance is not None:
             try:
@@ -114,6 +122,7 @@ async def close_browser() -> None:
             except Exception:
                 pass
             _playwright_instance = None
+        _browser_executable = None
         logger.info("[HTML渲染] 浏览器实例已关闭")
 
 
@@ -289,7 +298,7 @@ async def _fallback_render(
         from playwright.async_api import async_playwright
 
         async with async_playwright() as playwright:
-            browser = await playwright.chromium.launch()
+            browser = await launch_chromium(playwright)
             context = await browser.new_context(
                 device_scale_factor=scale,
                 viewport={"width": width, "height": 800},

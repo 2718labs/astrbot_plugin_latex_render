@@ -14,7 +14,7 @@ from astrbot.api import logger
 from astrbot.api.message_components import Image, Plain
 
 from ..rendering.pipeline import RenderPipeline
-from ..rendering.renderer import get_renderer_status
+from ..rendering.renderer import get_renderer_status, launch_chromium
 from ..template_system.manager import TemplateManager
 from ..template_system.service import TemplateService
 
@@ -143,7 +143,7 @@ class DiagnosticsService:
             self.image_cache_dir / f"probe_frame_{index}.png" for index in range(3)
         ]
         async with async_playwright() as playwright:
-            browser = await playwright.chromium.launch()
+            browser = await launch_chromium(playwright)
             try:
                 context = await browser.new_context(
                     device_scale_factor=2,
