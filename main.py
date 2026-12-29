@@ -111,6 +111,7 @@ class LatexRenderPlugin(Star):
             raise RuntimeError(f"HTML 渲染插件初始化失败: {exc}") from exc
 
     async def terminate(self):
+        self.actions.recent.clear()
         self.preferences.save()
         await self.browser.stop()
         logger.info("HTML 渲染插件已停止")
@@ -184,6 +185,31 @@ class LatexRenderPlugin(Star):
         """
         async for result in self.actions.render_to_image(
             event, content, template, layout, font_scale
+        ):
+            yield result
+
+    @filter.llm_tool(name="latex_render_last")
+    async def latex_render_last_tool(
+        self,
+        event: AstrMessageEvent,
+        template: str = "",
+        layout: str = "",
+        font_scale: float = 0,
+        page: int = 0,
+    ):
+        """按用户要求重排上一份图片，或只重发其中一页。沿用原文，不要重新生成正文。
+
+        仅用于当前会话同一用户最近五分钟成功发送的渲染工具结果。修改内容请用 latex_render_to_image。
+        不填参数只查看上次的样式和页数。调大字号可用 font_scale=1.2；只重发第二页用 page=2。
+
+        Args:
+            template(string): 可选。重排模板名，默认沿用上次模板。
+            layout(string): 可选。auto 自动分页或 single 单张长图，默认沿用上次布局。
+            font_scale(number): 可选。相对模板基础字号的倍率，0.75–1.5；0 沿用上次字号。
+            page(number): 可选。单独重发的原图整数页码，从 1 开始，不能同时改版；0 表示不指定页。
+        """
+        async for result in self.actions.render_last(
+            event, template, layout, font_scale, page
         ):
             yield result
 

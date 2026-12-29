@@ -16,7 +16,7 @@ def test_market_metadata_is_complete_and_consistent() -> None:
 
     assert version_match is not None
     assert metadata["id"] == metadata["name"] == "astrbot_plugin_latex_render"
-    assert metadata["version"] == version_match.group(1) == "1.4.0"
+    assert metadata["version"] == version_match.group(1) == "1.5.0"
     assert metadata["type"] == "star"
     assert metadata["category"] == "工具"
     assert metadata["branch"] == "master"
@@ -37,9 +37,10 @@ def test_current_release_is_documented() -> None:
     assert (
         "img.shields.io/github/v/release/2718labs/astrbot_plugin_latex_render" in readme
     )
-    assert "当前发布版本为 `1.4.0`" in readme
+    assert "当前发布版本为 `1.5.0`" in readme
     assert "development-v1.2.3" not in readme
     assert "支持自动分页与 A4 版式" in readme
+    assert "2026-12-29：v1.5.0 沿用原文重排与单页重发" in changelog
     assert "2026-12-29：v1.4.0 自适应等高分页与渲染提速" in changelog
     assert "2026-12-29：v1.3.3 离线复用 Chromium 与安装提示" in changelog
     assert "2026-08-08：v1.3.2 单次字号调整与 MathJax 质量门禁" in changelog

@@ -71,6 +71,7 @@ def test_llm_tool_names_use_plugin_namespace_without_legacy_aliases() -> None:
     assert tool_names == {
         "latex_render_to_image",
         "latex_render_template_guide",
+        "latex_render_last",
     }
     assert all(name.startswith("latex_render_") for name in tool_names)
     assert "render_to_image" not in tool_names

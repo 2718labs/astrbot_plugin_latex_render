@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import html as html_lib
 import os
+import re
 
 from astrbot.api import logger
 
@@ -198,6 +199,20 @@ class TemplateService:
                 if overrides and config_key in overrides
                 else self.config.get(config_key)
             )
+            if (
+                value is None
+                and font_scale != 1.0
+                and config_key in font_keys
+                and metadata.get("source") == "builtin"
+            ):
+                # Sparse configs use the template's own CSS fallback at 1x.
+                # Aurora shares Classic's variable names, not its default sizes.
+                fallback = re.search(
+                    rf"var\({re.escape(variable_name)},\s*([\d.]+)px\)",
+                    html.partition("</head>")[0],
+                )
+                if fallback:
+                    value = fallback.group(1)
             if value is None:
                 continue
             try:

@@ -27,17 +27,17 @@
 
 ## 产品定位
 
-LaTeX Render 给 AstrBot 增加 `latex_render_to_image` 与 `latex_render_template_guide` 两个工具：LLM 可按需查询模板，再把完整 Markdown、LaTeX 和模板样式交给本地 Chromium，最后只把生成的图片发送到当前会话。
+LaTeX Render 为 AstrBot 提供模板查询、图片渲染和原文重排三个工具：LLM 可按需查询模板，再把完整 Markdown、LaTeX 和模板样式交给本地 Chromium，最后只把生成的图片发送到当前会话。
 
 插件不接管正常回复，也不依赖在线排版服务。MathJax 随插件离线提供，内置模板只使用宿主机字体；是否出图、写什么内容、选哪个模板，仍由当前 Agent 和用户指令决定。
 
-当前发布版本为 `1.4.0`，要求 AstrBot `>=4.26.3`。
+当前发布版本为 `1.5.0`，要求 AstrBot `>=4.26.3`。
 
 ## 核心能力
 
 | 功能          | 实现                                                                       | 边界                                 |
 | ----------- | ------------------------------------------------------------------------ | ---------------------------------- |
-| LLM 工具调用    | Agent 可调用 `latex_render_template_guide` 按需查询模板，再用 `latex_render_to_image` 渲染并发送图片 | 不拦截普通消息，不自动把所有回复转为图片               |
+| LLM 工具调用    | `latex_render_template_guide` 查模板，`latex_render_to_image` 发图，`latex_render_last` 重排或重发 | 不拦截普通消息，不自动把所有回复转为图片               |
 | Markdown 排版 | 通过 Mistune 处理标题、列表、引用、代码块、删除线和表格                                         | 可在 WebUI 中关闭                       |
 | 代码高亮与语言标识   | 显式标注语言的围栏代码块使用本地 Highlight.js 高亮、显示右上角语言名称，并按模板匹配主题                  | 可整体关闭；未知语言仅显示声明，不自动猜测，不处理行内代码或可信原始 HTML |
 | LaTeX 公式    | 识别 `$...$`、`$$...$$`、`\(...\)`、`\[...\]` 和 `\begin{...}` / `\end{...}` 块 | 截图前验收 SVG；错误、未完成或溢出的公式会终止发送并返回公式序号 |
@@ -243,12 +243,13 @@ python -m pip install -r requirements.txt
 
 ### LLM 工具
 
-两个工具共享 `latex_render_` 命名空间，便于 Agent 在同时启用多个图片、网页或代码渲染插件时识别本插件。AstrBot 的同名工具会按加载顺序覆盖，因此 v1.2.2 不再注册通用旧名 `render_to_image`。
+三个工具共享 `latex_render_` 命名空间，便于 Agent 在同时启用多个图片、网页或代码渲染插件时识别本插件。AstrBot 的同名工具会按加载顺序覆盖，因此 v1.2.2 不再注册通用旧名 `render_to_image`。
 
 | 工具                            | 何时使用                                      | 是否发送图片 |
 | ----------------------------- | ----------------------------------------- | ------ |
 | `latex_render_template_guide` | 查询当前模板、比较用途，或读取指定模板的 Markdown / 语义标签规范 | 否      |
 | `latex_render_to_image`       | 把完整 Markdown / LaTeX 排版为一张或多张图片并发送给当前用户  | 是      |
+| `latex_render_last`           | 沿用上一次原文换字号、换版式，或单独重发指定页 | 按参数 |
 
 > **v1.2.2 迁移提示：**旧 Persona、Agent 配置或工具白名单中的 `render_to_image` 必须替换为 `latex_render_to_image`。旧名不保留别名，避免再次与其他渲染插件冲突。
 
@@ -292,6 +293,24 @@ Agent 选择工具时遵循以下边界：
 - 用户未指定样式时让 `template` 留空；只有用户明确指定或已经选定模板时才填写。
 - `font_scale` 只影响本次渲染；四个内置模板支持，Custom 模板不做强制 CSS 覆盖。
 - Inline code 不高亮；只有显式标注语言的 Markdown 围栏代码块使用本地 Highlight.js。
+
+#### 沿用原文重排或重发一页
+
+用户说「把上一张的字调大点」时，调用 `latex_render_last`，不用让模型重写正文。先用 `latex_render_to_image` 成功发送一份图片，再在同一会话中试：
+
+```text
+latex_render_last(font_scale=1.2)    # 按模板基础字号的 1.2 倍重排整篇
+latex_render_last(template="novel")  # 换模板，沿用上次字号和布局
+latex_render_last(layout="auto")     # 按当前分页上限重新排版
+latex_render_last(page=2)            # 只重发最近一次成功排版的第 2 页原图
+latex_render_last()                  # 只查模板、布局、字号和页数，不发图
+```
+
+- 重排使用原始 Markdown 和当前渲染设置，支持 `font_scale=0.75–1.5`（0 表示沿用）、`template` 和 `layout`；不会改写用户偏好。要修改正文，仍用 `latex_render_to_image`。
+- 单页重发从 1 开始计数，不可同时改样式。原图已清理时会明确提示，不会用不同分页的新图冒充原页。
+- 只记录同一会话、同一发送人的最后一次完整工具发送，默认五分钟后清除。每个插件实例最多保留 32 份，超出时淘汰最早的一份。命令和工作台预览不覆盖它，重发单页也不刷新期限。
+- 原文只临时保存在内存，重载即清空；本工具不把原文返回模型，不依赖实验性上下文注入，也不延长图片缓存的寿命。无法识别会话或发送人时不提供复用。
+- 如有工具白名单，需另外放行 `latex_render_last`。不需要这个工具时可从白名单移除，或退回 [v1.4.0](https://github.com/2718labs/astrbot_plugin_latex_render/releases/tag/v1.4.0)，无需迁移配置。
 
 ### 用户命令
 

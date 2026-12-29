@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
+import os
 import re
 
 from astrbot.api import logger
-from astrbot.api.message_components import Plain
+from astrbot.api.message_components import Image, Plain
 from astrbot.core.agent.message import TextPart
 
 from ..config import RenderConfig, normalize_font_scale, normalize_layout
@@ -16,6 +17,7 @@ from ..template_system.manager import TemplateManager
 from ..template_system.service import TemplateService
 from .diagnostics import DiagnosticsService
 from .hidden_context import HiddenContextBuffer
+from .recent import LastRender, RecentRenders
 
 
 class RenderActions:
@@ -34,6 +36,7 @@ class RenderActions:
         self.pipeline = pipeline
         self.diagnostics = diagnostics
         self.hidden_context = hidden_context
+        self.recent = RecentRenders()
 
     @staticmethod
     def user_id(event) -> str:
@@ -298,6 +301,8 @@ class RenderActions:
         template: str = "",
         layout: str = "",
         font_scale: float = 1.0,
+        *,
+        reflow: bool = False,
     ):
         if not content or not content.strip():
             yield "⚠️ 内容不能为空，请提供需要渲染的 Markdown 文本。"
@@ -336,16 +341,84 @@ class RenderActions:
         if not images:
             yield "渲染失败：浏览器未生成图片。"
             return
+        paths = tuple(str(getattr(image, "path", "") or "") for image in images)
         try:
             await self._send_images(event, images)
         except Exception as exc:
             logger.error(f"[HTML渲染] 图片已生成但发送失败: {exc}")
             yield self._send_failure_message(exc, len(images))
             return
-        self.hidden_context.record(event, content)
+        self.recent.remember(
+            event,
+            LastRender(
+                content,
+                rendered.template if isinstance(rendered, RenderResult) else selected,
+                effective_layout,
+                effective_font_scale,
+                paths,
+            ),
+        )
+        if not reflow:
+            self.hidden_context.record(event, content)
         yield self._send_success_message(
             len(images), warnings, effective_font_scale
         )
+
+    async def render_last(
+        self, event, template: str, layout: str, font_scale: float, page: int
+    ):
+        last = self.recent.get(event)
+        if last is None:
+            yield "⚠️ 当前会话没有你最近五分钟成功发送的渲染记录，请先提供正文。"
+            return
+        total = len(last.paths)
+        # AstrBot exposes numeric tool arguments as JSON numbers, including 2.0.
+        if isinstance(page, float) and page.is_integer():
+            page = int(page)
+        if type(page) is not int or not 0 <= page <= total:
+            yield f"⚠️ 上一份共 {total} 页，请指定从 1 到 {total} 的整数页码。"
+            return
+        if not isinstance(template, str) or not isinstance(layout, str):
+            yield "⚠️ 模板名和布局必须是字符串。"
+            return
+        template, layout = template.strip(), layout.strip()
+        if isinstance(font_scale, bool) or not isinstance(font_scale, (int, float)):
+            yield "⚠️ font_scale 必须是数字。"
+            return
+        if font_scale != 0 and not 0.75 <= font_scale <= 1.5:
+            yield "⚠️ 字号倍率应为 0.75–1.5，留空或填 0 则沿用上次字号。"
+            return
+        if template or layout or font_scale:
+            if page:
+                yield "⚠️ 重排后页码可能改变，请分开操作：重排整篇，或只指定原图页码。"
+                return
+            async for result in self.render_to_image(
+                event,
+                last.content,
+                template or last.template,
+                layout or last.layout,
+                font_scale or last.font_scale,
+                reflow=True,
+            ):
+                yield result
+            return
+        if not page:
+            yield (
+                f"上一份共 {total} 页，模板 {last.template}，布局 {last.layout}，"
+                f"font_scale={last.font_scale:g}。可指定样式重排或指定页码重发。"
+            )
+            return
+        # Use the original JPEG, not a re-render with possibly different pagination.
+        path = last.paths[page - 1]
+        if not path or not os.path.isfile(path) or os.path.islink(path):
+            yield "⚠️ 原图缓存已失效，不能准确重发该页。可指定样式重新排整篇。"
+            return
+        try:
+            await self._send_images(event, [Image.fromFileSystem(path)])
+        except Exception as exc:
+            yield self._send_failure_message(exc, 1)
+            return
+        yield f"已重发上一份的第 {page} 页（共 {total} 页）。"
 
     @staticmethod
     async def _send_images(event, images: list) -> None:
